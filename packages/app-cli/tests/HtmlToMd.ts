@@ -6,6 +6,9 @@ import { dirname } from 'path';
 import HtmlToMd, { ParseOptions } from '@joplin/lib/HtmlToMd';
 import MdToHtml from '@joplin/renderer/MdToHtml';
 
+const resolveFrom = (moduleName: string, fromPath: string) => require.resolve(moduleName, { paths: [dirname(fromPath)] });
+const domino: { createDocument: (html: string)=> Document } = require(resolveFrom('@mixmark-io/domino', resolveFrom('@joplin/turndown', require.resolve('@joplin/lib/HtmlToMd'))));
+
 describe('HtmlToMd', () => {
 
 	it('should convert from Html to Markdown', (async () => {
@@ -134,8 +137,6 @@ describe('HtmlToMd', () => {
 	it('should not re-read the rows of a table for every row', async () => {
 		// Under domino, each access to `table.rows` walks the whole table, so reading it once per row made
 		// converting large tables quadratic: https://github.com/laurent22/joplin/issues/16894
-		const resolveFrom = (moduleName: string, fromPath: string) => require.resolve(moduleName, { paths: [dirname(fromPath)] });
-		const domino: { createDocument: (html: string)=> Document } = require(resolveFrom('@mixmark-io/domino', resolveFrom('@joplin/turndown', require.resolve('@joplin/lib/HtmlToMd'))));
 
 		const rowCount = 100;
 		const rows = Array.from({ length: rowCount }, (_, i) => `<tr><td>${i}</td><td>b</td><td>c</td></tr>`).join('');
@@ -179,6 +180,32 @@ describe('HtmlToMd', () => {
 
 		expect(reopened.html).toContain(`>${codeText}</code>`);
 		expect(secondSave).toBe(firstSave);
+	});
+
+	it.each([
+		'SELECT 1;',
+		'SELECT 1;\n\nSELECT 2;',
+		'SELECT 1;\n \t\n\nSELECT 2;',
+	])('should preserve a code block inside a table when the note is reopened: %j', async code => {
+		const htmlToMd = new HtmlToMd();
+		const mdToHtml = new MdToHtml();
+		const renderOptions = { bodyOnly: true };
+		const parseOptions = { preserveNestedTables: true, preserveTableStyles: true };
+		const block = await mdToHtml.render('```sql\n' + code + '\n```', null, renderOptions);
+		const table = `<table><thead><tr><th>Query</th><th>Description</th></tr></thead><tbody><tr><td>${block.html}</td><td>Example</td></tr></tbody></table>`;
+		const saved = htmlToMd.parse(table, parseOptions);
+		const reopened = await mdToHtml.render(saved, null, renderOptions);
+		const resaved = htmlToMd.parse(reopened.html, parseOptions);
+		const reopenedAgain = await mdToHtml.render(resaved, null, renderOptions);
+
+		for (const { html } of [reopened, reopenedAgain]) {
+			const document = domino.createDocument(html);
+			expect(document.querySelectorAll('table')).toHaveLength(1);
+			expect(document.querySelector('td pre.joplin-source')?.textContent).toBe(code);
+			expect(document.querySelector('td pre.hljs code')?.textContent).toBe(code);
+			expect(document.querySelector('td .hljs-keyword')).not.toBeNull();
+			expect(document.querySelector('td + td')?.textContent).toBe('Example');
+		}
 	});
 
 	it.each([

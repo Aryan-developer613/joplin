@@ -84,7 +84,9 @@ rules.table = {
     // Only convert tables that can result in valid Markdown
     // Other tables are kept as HTML using `keep` (see below).
     if (tableShouldBeHtml(node, options_)) {
-      let html = node.outerHTML;
+      // A blank line ends the Markdown HTML block. Encode the line break
+      // so the HTML parser still restores it inside preformatted text.
+      const html = node.outerHTML.replace(/\n(?=[ \t]*\n)/g, '&#10;');
       let divParent = nodeParentDiv(node)
       // Make table in HTML format horizontally scrollable by give table a div parent, so the width of the table is limited to the screen width.
 	    // see https://github.com/laurent22/joplin/pull/10161
